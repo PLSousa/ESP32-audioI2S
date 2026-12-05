@@ -8,7 +8,7 @@ Starting with v3.0.0, the original library requires PSRAM and allocates a 704 KB
 
 The goal of this fork is to allow makers who own ESP32 boards without PSRAM to keep using them for simple audio projects — internet radio, audio notifications, basic streaming — without having to downgrade their Arduino IDE or their ESP32 board package. These boards are perfectly capable hardware for many practical use cases, and there is no good reason to abandon them just because the upstream library moved on.
 
-This fork applies 9 targeted patches to make v2.0.6 compile and run correctly with ESP32 board package v3.x and GCC 14, and to backport selected stability fixes from v3.2.1. It is versioned independently from the upstream library, starting at v1.0.0. Compatibility has been validated with board package v3.3.7 and Arduino IDE 2.3.8. We will do our best to maintain this compatibility as new versions of the board package are released, but we cannot guarantee it indefinitely — if a future board package version introduces breaking changes that cannot be easily patched, this will be documented here.
+This fork applies 11 targeted patches to make v2.0.6 compile and run correctly with ESP32 board package v3.x and v4.x (GCC 14, ESP-IDF 6), to backport selected stability fixes from v3.2.1, and to improve web-stream start-up without PSRAM. It is versioned independently from the upstream library, starting at v1.0.0. Compatibility has been validated with board package v3.3.7 and Arduino IDE 2.3.8 (fork v1.0.0), and with board package v4.0.0 and Arduino IDE 2.3.11 (fork v1.1.0). On board package v3.x, v1.1.0 still uses the original driver/i2s.h, but it has not been re-tested on hardware with v3.x. We will do our best to maintain this compatibility as new versions of the board package are released, but we cannot guarantee it indefinitely — if a future board package version introduces breaking changes that cannot be easily patched, this will be documented here.
 
 ## Patches applied
 
@@ -32,6 +32,10 @@ Patch 8 — findNextSync() MP3 : added a return statement when no MP3 sync word 
 
 Patch 9 — sendBytes() : added handling for ID3 tags injected mid-stream in chunked MP3 transfers, skipping them cleanly instead of passing them to the decoder and causing a decode error.
 
+Patch 10 — ESP32 board package v4.x (ESP-IDF 6) compatibility : ESP-IDF 6 removed the legacy I2S driver (driver/i2s.h) used by v2.0.6. The new files src/i2s_legacy_compat.h / .cpp re-implement the legacy I2S calls used by the library (i2s_driver_install, i2s_set_pin, i2s_set_sample_rates, i2s_write, i2s_zero_dma_buffer…) on top of the new i2s_std driver, and the internal DAC mode on top of dac_continuous. With board package v3.x the original driver/i2s.h is still used, so behaviour there is unchanged.
+
+Patch 11 — processWebStream() : real pre-buffering. Without PSRAM the input buffer holds only about 0.3 s of a 192 kbit/s stream; v2.0.6 started playback after a single frame, which caused choppy audio during the first seconds while the TCP stream ramps up. Playback now starts once the input buffer is 3/4 full (or 3 s after the first data for very slow streams). Start-up delay is typically under one second.
+
 ## Header rename
 
 To allow coexistence with other versions of ESP32-audioI2S in the same Arduino libraries folder, Audio.h and Audio.cpp have been renamed to Audio_nopsram.h and Audio_nopsram.cpp. All internal #include references have been updated accordingly. In your sketch, use #include "Audio_nopsram.h" instead of #include "Audio.h". This makes it possible to install this fork alongside the original library or its v3.x versions without any conflict.
@@ -44,7 +48,11 @@ Do not replace this library with schreibfaul1/ESP32-audioI2S via the Arduino IDE
 
 ## Tested environment
 
-Arduino IDE : 2.3.8. ESP32 board package (Espressif) : 3.3.7. Compiler : xtensa-esp32-elf-g++ (esp-x32 toolchain, build 2511). esptool : 5.1.0. All system libraries (WiFi, SPI, NetworkClientSecure, FS, SPIFFS, FFat, SD, SD_MMC) are included in the board package v3.3.7 and require no separate installation.
+Arduino IDE : 2.3.8. ESP32 board package (Espressif) : 3.3.7. Compiler : xtensa-esp32-elf-g++ (esp-x32 toolchain, build 2511). esptool : 5.1.0.
+
+Arduino IDE : 2.3.11. ESP32 board package (Espressif) : 4.0.0 (ESP-IDF 6.1.1). Compiler : xtensa-esp32-elf-g++ (esp-x32 toolchain, build 2512). esptool : 5.3.1.
+
+All system libraries (WiFi, SPI, NetworkClientSecure, FS, SPIFFS, FFat, SD, SD_MMC) are included in the board package and require no separate installation.
 
 ## Arduino IDE board settings
 
@@ -52,7 +60,7 @@ Board : ESP32 Dev Module. PSRAM : Disabled. Partition Scheme : Huge APP (3MB No 
 
 ## Validated examples
 
-All examples have been tested and validated on hardware (ESP32 dev board without PSRAM, MAX98357A I2S amplifier, ESP32 board package v3.3.7, GCC 14). Only verified examples are published in this repository.
+All examples have been tested and validated on hardware (ESP32 dev board without PSRAM, MAX98357A I2S amplifier, GCC 14 ; board package v3.3.7 for fork v1.0.0, board package v4.0.0 for fork v1.1.0). The WiFi examples use a small wifiBegin() helper instead of WiFi.begin() : see Troubleshooting. Only verified examples are published in this repository.
 
 WiFi_Radio_ESP32dev_noPSRAM : a complete internet radio sketch. Streams AAC and MP3 stations over WiFi. Includes a TCP probe mechanism to ensure the lwIP stack is fully ready before connecting to the stream, a WiFi watchdog for automatic reconnection, and a pre-fill buffer phase to prevent dropouts on startup.
 
@@ -79,6 +87,10 @@ v2.0.6 includes decoders for MP3, AAC, AAC+ (HE-AAC), WAV, FLAC, and M4A. VORBIS
 The limiting factor for no-PSRAM boards is not the codec itself but the input buffer size. Without PSRAM the buffer is approximately 6 KB, compared to 300 KB with PSRAM. This is sufficient for AAC and MP3 streams at typical internet radio bitrates (96–192 kbps). Higher bitrates or codecs with large frame sizes (FLAC in particular, with blocks up to 24 KB) may cause buffer underruns. Validated codecs on this fork are AAC and MP3. WAV has been tested and works. FLAC and M4A are present in the decoder but have not been tested on no-PSRAM hardware.
 
 ## Troubleshooting
+
+**WiFi never connects with board package v4.x (Serial monitor shows repeated timeouts, disconnect reason 17 IE_IN_4WAY_DIFFERS)**
+
+Board package v4.x (ESP-IDF 6) enables a "WPA3 compatible mode" by default. With some routers in mixed WPA2/WPA3 mode (observed with a Freebox) the WPA handshake then fails forever. The WiFi examples call wifiBegin() instead of WiFi.begin() : it sets disable_wpa3_compatible_mode before connecting, so the station connects in WPA2. Copy this helper into your own sketches if you hit the same problem. On board package v3.x it is a plain WiFi.begin().
 
 **No audio output, decoder appears to start normally (stream ready, syncword found in Serial monitor)**
 

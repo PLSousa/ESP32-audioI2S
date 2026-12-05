@@ -44,7 +44,16 @@
  *     decoder and causing a decode error.
  *     Backported from v3.2.1.
  *
+ *   Patch 11 — processWebStream() :
+ *     Real pre-buffering before playback starts. Without PSRAM the input
+ *     buffer holds only ~0.3 s of a 192 kbit/s stream; starting after a
+ *     single frame caused choppy audio while the TCP stream ramps up.
+ *     Playback now starts when the buffer is 3/4 full, or 3 s after the
+ *     first data for slow streams.
+ *
  * GCC 14 patches (Patches 1–4) are applied in aac_decoder.cpp.
+ * Patch 10 (ESP-IDF 6 / core 4.x I2S compatibility) : see Audio_nopsram.h
+ * and i2s_legacy_compat.h / .cpp.
  *
  */
 #include "Audio_nopsram.h"
@@ -3026,12 +3035,14 @@ void Audio::processWebStream() {
     const uint16_t  maxFrameSize = InBuff.getMaxBlockSize();    // every mp3/aac frame is not bigger
     static bool     f_stream;                                   // first audio data received
     static uint32_t chunkSize;                                  // chunkcount read from stream
+    static uint32_t prebufStart;                                // Patch 11: pre-buffering start time
 
     // first call, set some values to default  - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     if(m_f_firstCall) { // runs only ont time per connection, prepare for start
         m_f_firstCall = false;
         f_stream = false;
         chunkSize = 0;
+        prebufStart = 0;
         m_metacount = m_metaint;
         readMetadata(0, true); // reset all static vars
     }
@@ -3064,9 +3075,19 @@ void Audio::processWebStream() {
             InBuff.bytesWritten(bytesAddedToBuffer);
         }
 
-        if(InBuff.bufferFilled() > maxFrameSize && !f_stream) {  // waiting for buffer filled
-            f_stream = true;  // ready to play the audio data
-            AUDIO_INFO("stream ready");
+        // Patch 11: real pre-buffering. Without PSRAM the input buffer holds only ~0.3 s of a
+        // 192 kbit/s stream; starting after a single frame caused choppy audio while TCP ramps up.
+        // Wait until the buffer is 3/4 full (or 3 s after the first data, for slow streams).
+        if(!f_stream) {
+            if(!prebufStart) prebufStart = millis();
+            size_t filled    = InBuff.bufferFilled();
+            size_t capacity  = filled + InBuff.freeSpace();
+            size_t threshold = max((size_t)maxFrameSize + 1, capacity * 3 / 4);
+            if(filled >= threshold || (filled > maxFrameSize && millis() - prebufStart > 3000)) {
+                f_stream = true;  // ready to play the audio data
+                prebufStart = 0;
+                AUDIO_INFO("stream ready, prebuffered %u of %u bytes", (unsigned)filled, (unsigned)capacity);
+            }
         }
         if(!f_stream) return;
     }

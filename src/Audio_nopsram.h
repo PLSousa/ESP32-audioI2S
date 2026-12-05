@@ -12,9 +12,17 @@
  *   Renamed from Audio.h to Audio_nopsram.h to allow coexistence
  *   with other versions of ESP32-audioI2S in the same Arduino libraries folder.
  *
- * No patches applied to this file.
+ * Patch applied to this file :
+ *
+ *   Patch 10 — ESP32 Arduino core >= 4.0.0 (ESP-IDF 6) compatibility :
+ *     ESP-IDF 6 removed the legacy I2S driver <driver/i2s.h>. The include
+ *     is replaced by "i2s_legacy_compat.h", which includes <driver/i2s.h>
+ *     on ESP-IDF < 6 and otherwise provides the legacy I2S API used by this
+ *     library on top of the new i2s_std / dac_continuous drivers
+ *     (see i2s_legacy_compat.h / .cpp).
+ *
  * GCC 14 patches (1–4) are applied in aac_decoder.cpp.
- * Stability backports (patches 5–9) are applied in Audio_nopsram.cpp.
+ * Stability backports (patches 5–9) and Patch 11 are applied in Audio_nopsram.cpp.
  *
  */
 
@@ -32,7 +40,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <vector>
-#include <driver/i2s.h>
+#include "i2s_legacy_compat.h"  // Patch 10: <driver/i2s.h> on ESP-IDF < 6, compatibility layer on ESP-IDF >= 6
 
 #ifdef SDFATFS_USED
 #include <SdFat.h>  // https://github.com/greiman/SdFat
