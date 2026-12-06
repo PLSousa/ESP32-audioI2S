@@ -118,6 +118,29 @@
  */
 #include "Arduino.h"
 #include "WiFi.h"
+#include <esp_wifi.h>           // esp_wifi_get_config() / esp_wifi_set_config()
+
+/**
+ * WiFi.begin() replacement.
+ * ESP32 Arduino core >= 4.0.0 (ESP-IDF 6) enables a "WPA3 compatible mode"
+ * by default. With some routers in mixed WPA2/WPA3 mode (e.g. Freebox) the
+ * 4-way handshake then fails forever (disconnect reason 17,
+ * IE_IN_4WAY_DIFFERS). Disabling it makes the station connect in WPA2.
+ * On older cores this is a plain WiFi.begin().
+ */
+static void wifiBegin(const char* ssid, const char* password) {
+#if ESP_IDF_VERSION_MAJOR >= 6
+    WiFi.begin(ssid, password, 0, NULL, false);   // store config, do not connect yet
+    wifi_config_t cfg;
+    if (esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK) {
+        cfg.sta.disable_wpa3_compatible_mode = 1;
+        esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    }
+    esp_wifi_connect();
+#else
+    WiFi.begin(ssid, password);
+#endif
+}
 #include "Audio_nopsram.h"  // ESP32-audioI2S-nopsram v2.0.6+GCC14 patches (schreibfaul1)
                             // renamed from Audio.h to avoid conflict with
                             // ESP32-audioI2S (schreibfaul1 upstream, requires PSRAM)
@@ -194,7 +217,7 @@ bool connectWiFi() {
   WiFi.disconnect(true);
   delay(100);
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  wifiBegin(WIFI_SSID, WIFI_PASSWORD);  // see wifiBegin() above
 
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED) {
